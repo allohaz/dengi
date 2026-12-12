@@ -1,4 +1,4 @@
-import json, os, random, sys, time, urllib.request, uuid
+import json, os, sys, time, urllib.request, uuid
 
 # ===== НАСТРОЙКИ =====
 PRICE = 50                       # цена в звёздах Telegram
@@ -7,14 +7,26 @@ TITLE = "📚 Ответы по ТГП"
 ABOUT = "Ответы к экзамену по теории государства и права"
 SUPPORT = "🆘 Что-то сломалось? Пиши @allohaz"
 
-JOKES = [
-    "🎓 Студент знает всё за ночь до экзамена. Главное, чтобы ночь была длинной.",
-    "📚 Я выучил первый вопрос! Осталось всего... лучше не считать.",
-    "☕ Кофе выпит, кот поглажен, конспект не открыт. Всё по плану.",
-    "⚖️ Теория насилия: это когда 20 вопросов за одну ночь.",
-    "🍀 Халява, приди! А пока она в пути, вот тебе ответы.",
-    "👑 На экзамене ты монарх: царствуешь, но не правишь. Правит билет.",
-]
+HELLO = ("📚 Ответы к экзамену по ТГП\n\n"
+         "16 вопросов по порядку в одном Word-файле: коротко, по пунктам.\n"
+         "Вопросов 11, 15, 16 и 18 в файле нет.\n\n"
+         "Выбери, что нужно 👇")
+
+INSIDE = ("📋 Что внутри:\n\n"
+          "1–2. Предмет и место ТГП\n"
+          "3–5. Общество, власть, возникновение государства\n"
+          "6–8. Теории, признаки и функции государства\n"
+          "9, 10, 12. Форма государства и режимы\n"
+          "13–14. Аппарат и органы государства\n"
+          "17. Личность и гражданин\n"
+          "19–20. Гражданское общество и право\n\n"
+          "Нет вопросов 11, 15, 16, 18.")
+
+MENU = {"inline_keyboard": [
+    [{"text": f"💳 Купить за {PRICE} ⭐", "callback_data": "buy"}],
+    [{"text": "📋 Что внутри", "callback_data": "inside"},
+     {"text": "🆘 Помощь", "callback_data": "help"}],
+]}
 # =====================
 
 os.chdir(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)))
@@ -59,6 +71,19 @@ def send_file(chat):
     api("sendDocument", body=head + content + f"\r\n--{b}--\r\n".encode(),
         ctype=f"multipart/form-data; boundary={b}")
 
+def menu(chat, text):
+    api("sendMessage", {"chat_id": chat, "text": text, "reply_markup": MENU})
+
+def buy(chat):
+    if str(chat) in paid:                  # уже покупал: отдаём бесплатно
+        say(chat, "Ты уже покупал, вот файл ещё раз:")
+        send_file(chat)
+    else:
+        api("sendInvoice", {
+            "chat_id": chat, "title": TITLE, "description": ABOUT,
+            "payload": "file", "currency": "XTR",
+            "prices": [{"label": TITLE, "amount": PRICE}]})
+
 def handle(u):
     if "pre_checkout_query" in u:          # Telegram спрашивает: принять оплату?
         q = u["pre_checkout_query"]
@@ -68,30 +93,31 @@ def handle(u):
             data["error_message"] = "Цена изменилась, нажми /start ещё раз"
         api("answerPreCheckoutQuery", data)
         return
+    if "callback_query" in u:              # нажали кнопку меню
+        q = u["callback_query"]
+        api("answerCallbackQuery", {"callback_query_id": q["id"]})
+        chat = q["from"]["id"]
+        if q["data"] == "buy":
+            buy(chat)
+        elif q["data"] == "inside":
+            menu(chat, INSIDE)
+        else:
+            menu(chat, SUPPORT)
+        return
     m = u.get("message")
     if not m or m["chat"]["type"] != "private":
         return
     chat = m["chat"]["id"]
+    text = m.get("text", "")
     if "successful_payment" in m:          # оплата прошла
         paid[str(chat)] = m["successful_payment"]["telegram_payment_charge_id"]
         save("paid.json", json.dumps(paid))
-        say(chat, "🎉 Ура, оплата прошла! Лови спасательный круг:")
+        say(chat, "✅ Оплата прошла. Вот файл, удачи на экзамене!")
         send_file(chat)
-        say(chat, "🍀 Ни пуха ни пера! Хочешь поднять настроение? Жми /joke")
-    elif m.get("text", "").startswith("/paysupport"):
+    elif text.startswith("/paysupport"):
         say(chat, SUPPORT)
-    elif m.get("text", "").startswith("/joke"):
-        say(chat, random.choice(JOKES))
-    elif str(chat) in paid:                # уже покупал: отдаём бесплатно
-        say(chat, "😎 О, постоянный клиент! Держи ещё раз, бесплатно:")
-        send_file(chat)
     else:
-        say(chat, "👋 Привет, будущий юрист! Экзамен близко, а нервы не бесконечные 😅\n"
-                  "Ниже ответы по ТГП. Шутка бесплатно: /joke")
-        api("sendInvoice", {
-            "chat_id": chat, "title": TITLE, "description": ABOUT,
-            "payload": "file", "currency": "XTR",
-            "prices": [{"label": TITLE, "amount": PRICE}]})
+        menu(chat, HELLO)
 
 def main():
     if not os.path.exists(FILE):
